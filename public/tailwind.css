@@ -1,0 +1,2 @@
+/* Minimal fallback utilities; npm run build:css regenerates via Tailwind CLI. */
+.min-w-0{min-width:0}.w-full{width:100%}.max-w-full{max-width:100%}.tabular-nums{font-variant-numeric:tabular-nums}.overflow-x-auto{overflow-x:auto}.relative{position:relative}.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border-width:0}
