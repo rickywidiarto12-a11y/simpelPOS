@@ -1,0 +1,17 @@
+✔ missing Access JWT fails closed (5.089834ms)
+✔ signed token with incorrect audience is refused (5.10411ms)
+✔ expired token is refused (2.070366ms)
+✔ valid Access JWT may read state (6.750009ms)
+✔ API refuses cross-origin writes (1.90852ms)
+✔ valid state sent atomically to RPC (2.993308ms)
+✔ invalid amount, mismatched payment guards (7.135165ms)
+✔ rate-limit fails closed (3.846315ms)
+✔ revision conflict becomes HTTP 409 (2.024314ms)
+ℹ tests 9
+ℹ suites 0
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 268.874075

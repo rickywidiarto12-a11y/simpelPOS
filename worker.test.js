@@ -1,0 +1,26 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import worker from '../worker.js';
+import {webcrypto} from 'node:crypto';
+if(!globalThis.crypto)globalThis.crypto=webcrypto;
+const encoder=new TextEncoder();
+const b64=x=>Buffer.from(x).toString('base64url');
+const keypair=await crypto.subtle.generateKey({name:'RSASSA-PKCS1-v1_5',modulusLength:2048,publicExponent:new Uint8Array([1,0,1]),hash:'SHA-256'},true,['sign','verify']);
+const jwk=await crypto.subtle.exportKey('jwk',keypair.publicKey);jwk.kid='test-key';
+const env={ACCESS_TEAM_DOMAIN:'https://test-team.cloudflareaccess.com',ACCESS_AUD:'test-aud',SUPABASE_URL:'https://project.supabase.co',SUPABASE_SERVICE_ROLE_KEY:'fixture-not-a-key',API_LIMITER:{limit:async()=>({success:true})},ASSETS:{fetch:async()=>new Response('HTML')}};
+async function token(overrides={}){let head=b64(JSON.stringify({alg:'RS256',kid:'test-key'})),body=b64(JSON.stringify({sub:'merchant',aud:['test-aud'],iss:env.ACCESS_TEAM_DOMAIN,exp:Math.floor(Date.now()/1000)+600,...overrides})),sig=await crypto.subtle.sign('RSASSA-PKCS1-v1_5',keypair.privateKey,encoder.encode(head+'.'+body));return head+'.'+body+'.'+b64(sig)}
+const endpoint='https://dagangflow.example.com/api/state';
+const realFetch=globalThis.fetch;let calls=[];
+globalThis.fetch=async(url,init)=>{calls.push([url,init]);if(url.endsWith('/certs'))return Response.json({keys:[jwk]});if(url.endsWith('dagangflow_state'))return Response.json({revision:0});if(url.endsWith('dagangflow_save'))return Response.json({revision:1});throw Error('unexpected request')};
+const empty={settings:{name:'Usaha',logo:'',address:'',phone:'',units:['buah'],categories:['Durian'],expenseCategories:['Transportasi'],minStock:5,compact:false},products:[],sales:[],movements:[],purchases:[],expenses:[],closings:[]};
+const request=async(method='GET',body,overrides={},extra={})=>new Request(endpoint,{method,headers:{'Cf-Access-Jwt-Assertion':await token(overrides),...(method==='POST'?{'Origin':'https://dagangflow.example.com','Content-Type':'application/json'}:{}),...extra},...(method==='POST'?{body:JSON.stringify(body)}:{})});
+test('missing Access JWT fails closed',async()=>{assert.equal((await worker.fetch(new Request(endpoint),env)).status,403)});
+test('signed token with incorrect audience is refused',async()=>{assert.equal((await worker.fetch(await request('GET',null,{aud:['wrong']}),env)).status,403)});
+test('expired token is refused',async()=>{assert.equal((await worker.fetch(await request('GET',null,{exp:1}),env)).status,403)});
+test('valid Access JWT may read state',async()=>{let r=await worker.fetch(await request(),env);assert.equal(r.status,200);assert.equal((await r.json()).revision,0);assert.ok(calls.some(c=>c[0].endsWith('dagangflow_state')))});
+test('API refuses cross-origin writes',async()=>{assert.equal((await worker.fetch(await request('POST',{revision:0,state:empty},{},{Origin:'https://untrusted.example'}),env)).status,403)});
+test('valid state sent atomically to RPC',async()=>{let r=await worker.fetch(await request('POST',{revision:0,state:empty}),env);assert.equal(r.status,200);assert.equal((await r.json()).revision,1);let body=JSON.parse(calls.at(-1)[1].body);assert.equal(body.p_revision,0);assert.equal(body.p_state.settings.name,'Usaha')});
+test('invalid amount, mismatched payment guards',async()=>{let p={id:crypto.randomUUID(),name:'Durian',category:'Durian',unit:'buah',price:50000,cost:10000,min:1,active:true,track:true,notes:''};let state={...empty,products:[p],sales:[{id:crypto.randomUUID(),number:'T1',date:'2020-01-01',time:'12:00',status:'active',cash:50000,qris:1,note:'',items:[{productId:p.id,name:p.name,unit:p.unit,qty:1,total:50000}]}]};let r=await worker.fetch(await request('POST',{revision:0,state}),env);assert.equal(r.status,400);assert.match((await r.json()).error,/Jumlah pembayaran/)});
+test('rate-limit fails closed',async()=>{assert.equal((await worker.fetch(await request(),{...env,API_LIMITER:{limit:async()=>({success:false})}})).status,429)});
+test('revision conflict becomes HTTP 409',async()=>{let f=globalThis.fetch;globalThis.fetch=async(url,init)=>url.endsWith('dagangflow_save')?Response.json({code:'40001',message:'REVISION_CONFLICT'},{status:409}):f(url,init);try{let r=await worker.fetch(await request('POST',{revision:0,state:empty}),env);assert.equal(r.status,409)}finally{globalThis.fetch=f}});
+test.after(()=>{globalThis.fetch=realFetch});
